@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>握紧拳头圣诞树就亮了</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { height:100%; overflow:hidden; background:#0b1026; font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; }
+  #stage { position:fixed; inset:0; }
+  canvas { display:block; width:100%; height:100%; }
+  .panel { position:fixed; left:0; right:0; bottom:0; padding:10px 14px calc(14px + env(safe-area-inset-bottom)); text-align:center; z-index:5; }
+  .blessing { color:#ffe9a8; font-size:19px; font-weight:700; letter-spacing:1px; text-shadow:0 2px 12px rgba(255,200,60,.55); min-height:26px; margin-bottom:8px; }
+  .countdown { color:rgba(255,255,255,.75); font-size:12px; margin-bottom:10px; }
+  .row { display:flex; gap:8px; justify-content:center; flex-wrap:wrap; }
+  button { border:1px solid rgba(255,255,255,.35); background:rgba(255,255,255,.12); color:#fff; font-size:14px; padding:9px 14px; border-radius:999px; cursor:pointer; backdrop-filter:blur(4px); }
+  button.on { background:#e8b23a; border-color:#e8b23a; color:#3a2500; font-weight:700; }
+  button.big { background:#e8b23a; border-color:#e8b23a; color:#3a2500; font-weight:700; font-size:15px; padding:10px 22px; }
+  .themes { margin-top:8px; }
+  .themes button { font-size:12px; padding:6px 12px; }
+  .hint { color:rgba(255,255,255,.55); font-size:11px; margin-top:8px; }
+  .edit { position:fixed; top:10px; right:10px; z-index:6; display:flex; gap:8px; }
+  .edit button { font-size:12px; padding:7px 12px; }
+  .sheet { position:fixed; left:0; right:0; bottom:0; z-index:10; background:#fff; border-radius:16px 16px 0 0; padding:18px 16px calc(20px + env(safe-area-inset-bottom)); display:none; }
+  .sheet.open { display:block; }
+  .sheet h3 { font-size:16px; margin-bottom:12px; }
+  .sheet label { display:block; font-size:13px; color:#555; margin:10px 0 5px; }
+  .sheet input[type=text] { width:100%; font-size:15px; padding:10px; border:1px solid #ddd; border-radius:8px; }
+  .sheet input[type=file] { font-size:13px; }
+  .sheet .row { margin-top:16px; }
+  .sheet .row button { border-color:#ddd; background:#f5f5f5; color:#333; }
+  .sheet .row button.big { background:#e8b23a; border-color:#e8b23a; color:#3a2500; }
+  .photo-frame { position:fixed; left:50%; transform:translateX(-50%); z-index:4; width:104px; height:104px; border-radius:50%; border:3px solid #ffd76a; box-shadow:0 0 24px rgba(255,210,90,.8); object-fit:cover; background:#222; display:none; }
+  #cam { position:fixed; top:10px; left:10px; z-index:6; width:112px; height:84px; border-radius:12px; border:2px solid rgba(255,215,106,.8); object-fit:cover; transform:scaleX(-1); display:none; background:#000; }
+  #cam.on { display:block; }
+  .edit button.on { background:#e8b23a; border-color:#e8b23a; color:#3a2500; font-weight:700; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="cv"></canvas></div>
+<img id="photo" class="photo-frame" alt="">
+<video id="cam" playsinline muted autoplay></video>
+<div class="edit">
+  <button id="btnGesture">✋ 开启手势</button>
+  <button id="btnPhoto">📷 换上合照</button>
+  <button id="btnMusic">♪ 音乐</button>
+</div>
+<div class="panel">
+  <div class="blessing" id="blessing">愿你今年的愿望，都亮起来 ✨</div>
+  <div class="countdown" id="countdown"></div>
+  <div class="row">
+    <button class="big" id="btnGather">✊ 握拳，聚成圣诞树</button>
+    <button id="btnScatter">✋ 张手，散成星空</button>
+  </div>
+  <div class="row themes">
+    <button data-theme="gold" class="on">鎏金</button>
+    <button data-theme="night">星夜</button>
+    <button data-theme="classic">经典</button>
+    <button data-theme="snow">冰雪</button>
+  </div>
+  <div class="hint">点屏幕也能聚 / 散 · 拖动可以左右晃一晃 · 开启手势后，握拳聚树、张手散开</div>
+</div>
+<div class="sheet" id="sheet">
+  <h3>换成你们的合照和祝福</h3>
+  <label>1. 选一张合照（只在你自己手机上显示，不会上传）</label>
+  <input type="file" id="filePhoto" accept="image/*">
+  <label>2. 写一句祝福</label>
+  <input type="text" id="inputBless" maxlength="24" placeholder="比如：圣诞快乐，明年一起更好">
+  <div class="row">
+    <button id="btnCancel">取消</button>
+    <button class="big" id="btnSave">就这样，亮起来</button>
+  </div>
+</div>
+<script>
+(function(){
+  var cv = document.getElementById('cv');
+  var ctx = cv.getContext('2d');
+  var W = 0, H = 0, DPR = Math.min(window.devicePixelRatio || 1, 2);
+  function resize(){
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = W * DPR; cv.height = H * DPR;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    buildTree();
+    placePhoto();
+  }
+  window.addEventListener('resize', resize);
+
+  // ---- 主题 ----
+  var THEMES = {
+    gold:    { bg:['#1a1206','#0b1026'], leaf:['#f6c453','#ffd76a','#e8a94a','#fff3c4'], accent:['#ff5a5a','#ffd76a'], star:'#ffe27a', snow:20 },
+    night:   { bg:['#050914','#0b1026'], leaf:['#7fb2ff','#bcd6ff','#5a8de8','#e8f1ff'], accent:['#ffd76a','#ff8fa3'], star:'#fff6c4', snow:45 },
+    classic: { bg:['#07130a','#0b1026'], leaf:['#3fae5a','#2b8a44','#7ddb8f','#c9f2cf'], accent:['#ff4d4d','#ffd76a'], star:'#ffe27a', snow:30 },
+    snow:    { bg:['#0e1a2e','#0b1026'], leaf:['#e8f4ff','#cfe8ff','#ffffff','#9fc8ee'], accent:['#ffd76a','#ff8fa3'], star:'#ffffff', snow:70 }
+  };
+  var theme = THEMES.gold, themeName = 'gold';
+
+  // ---- 树形目标点 ----
+  var N = 1500, parts = [], snow = [], gathered = true, sway = 0, swayTarget = 0;
+  function treePoint(){
+    // 三层三角叠成圣诞树，树顶在 22% 高处，树底在 78% 高处
+    var cx = W / 2, topY = H * 0.20, botY = H * 0.76, tierH = (botY - topY) / 3;
+    var tier = Math.floor(Math.random() * 3);
+    var ty0 = topY + tier * tierH, ty1 = ty0 + tierH * 1.35; // 每层向下多伸一点，层层叠
+    var y = ty0 + Math.random() * (ty1 - ty0);
+    var halfW = 14 + (y - topY) / (botY - topY) * (W * 0.36);
+    var x = cx + (Math.random() * 2 - 1) * halfW * Math.sqrt(Math.random());
+    return { x:x, y:y };
+  }
+  function buildTree(){
+    parts = [];
+    for (var i = 0; i < N; i++){
+      var t = treePoint();
+      var r = Math.random();
+      var color = r < 0.72 ? theme.leaf[(Math.random()*theme.leaf.length)|0]
+                : theme.accent[(Math.random()*theme.accent.length)|0];
+      parts.push({ tx:t.x, ty:t.y, x:Math.random()*W, y:Math.random()*H,
+        sx:Math.random()*W, sy:Math.random()*H,
+        size:2.0 + Math.random()*3.2, color:color,
+        tw:Math.random()*Math.PI*2, twSpeed:0.02 + Math.random()*0.05,
+        ease:0.03 + Math.random()*0.04 });
+    }
+    snow = [];
+    for (var j = 0; j < theme.snow; j++){
+      snow.push({ x:Math.random()*W, y:Math.random()*H, r:0.8+Math.random()*2.2, s:0.3+Math.random()*0.9, drift:(Math.random()-0.5)*0.4 });
+    }
+  }
+  function star(cx, cy, r, color){
+    ctx.save(); ctx.translate(cx, cy); ctx.fillStyle = color;
+    ctx.shadowColor = color; ctx.shadowBlur = 30;
+    ctx.beginPath();
+    for (var i = 0; i < 10; i++){
+      var rr = i % 2 === 0 ? r : r * 0.45, a = -Math.PI/2 + i * Math.PI/5;
+      ctx[i===0?'moveTo':'lineTo'](Math.cos(a)*rr, Math.sin(a)*rr);
+    }
+    ctx.closePath(); ctx.fill(); ctx.restore();
+  }
+  function draw(){
+    var g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, theme.bg[0]); g.addColorStop(1, theme.bg[1]);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    // 雪
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    for (var s = 0; s < snow.length; s++){
+      var fl = snow[s]; fl.y += fl.s; fl.x += fl.drift;
+      if (fl.y > H){ fl.y = -4; fl.x = Math.random()*W; }
+      ctx.beginPath(); ctx.arc(fl.x, fl.y, fl.r, 0, 6.2832); ctx.fill();
+    }
+    var cx = W/2 + sway, topY = H*0.20, botY = H*0.76;
+    // 树干
+    ctx.fillStyle = '#6b4423';
+    ctx.fillRect(cx - W*0.035, botY, W*0.07, H*0.05);
+    // 粒子
+    for (var i = 0; i < parts.length; i++){
+      var p = parts[i];
+      var gx = gathered ? p.tx + sway : p.sx;
+      var gy = gathered ? p.ty : p.sy;
+      p.x += (gx - p.x) * p.ease; p.y += (gy - p.y) * p.ease;
+      p.tw += p.twSpeed;
+      var a = 0.8 + 0.2 * Math.sin(p.tw);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, 6.2832); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    if (gathered){
+      star(cx, topY - 14, 20, theme.star);
+      // 树下礼物点
+      ctx.font = '22px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('🎁', cx - 46, botY + H*0.055);
+      ctx.fillText('🎄', cx + 46, botY + H*0.055);
+    }
+    sway += (swayTarget - sway) * 0.06;
+    requestAnimationFrame(draw);
+  }
+
+  // ---- 聚 / 散 ----
+  var btnGather = document.getElementById('btnGather');
+  var btnScatter = document.getElementById('btnScatter');
+  function setGather(v){
+    gathered = v;
+    btnGather.classList.toggle('on', v);
+    btnScatter.classList.toggle('on', !v);
+  }
+  btnGather.onclick = function(){ setGather(true); };
+  btnScatter.onclick = function(){ setGather(false); };
+  cv.addEventListener('click', function(){ setGather(!gathered); });
+  var dragX = null;
+  cv.addEventListener('touchstart', function(e){ dragX = e.touches[0].clientX; }, {passive:true});
+  cv.addEventListener('touchmove', function(e){
+    if (dragX === null) return;
+    swayTarget = Math.max(-26, Math.min(26, (e.touches[0].clientX - dragX) * 0.3));
+  }, {passive:true});
+  cv.addEventListener('touchend', function(){ dragX = null; swayTarget = 0; }, {passive:true});
+
+  // ---- 主题切换 ----
+  var themeBtns = document.querySelectorAll('.themes button');
+  for (var k = 0; k < themeBtns.length; k++){
+    themeBtns[k].onclick = function(){
+      for (var j = 0; j < themeBtns.length; j++) themeBtns[j].classList.remove('on');
+      this.classList.add('on');
+      themeName = this.getAttribute('data-theme');
+      theme = THEMES[themeName];
+      buildTree();
+    };
+  }
+
+  // ---- 合照 + 祝福 ----
+  var photo = document.getElementById('photo');
+  var sheet = document.getElementById('sheet');
+  function placePhoto(){
+    photo.style.top = Math.round(H * 0.20 - 118) + 'px';
+  }
+  document.getElementById('btnPhoto').onclick = function(){ sheet.classList.add('open'); };
+  document.getElementById('btnCancel').onclick = function(){ sheet.classList.remove('open'); };
+  document.getElementById('btnSave').onclick = function(){
+    var f = document.getElementById('filePhoto').files[0];
+    var txt = document.getElementById('inputBless').value.trim();
+    if (txt) document.getElementById('blessing').textContent = txt;
+    if (f){
+      var rd = new FileReader();
+      rd.onload = function(e){ photo.src = e.target.result; photo.style.display = 'block'; };
+      rd.readAsDataURL(f);
+    }
+    sheet.classList.remove('open');
+  };
+
+  // ---- 音乐：简单的 Jingle Bells，WebAudio 演奏，不用任何音频文件 ----
+  var audio = null, playing = false, musicTimer = null;
+  var NOTES = { C4:261.6, D4:293.7, E4:329.6, F4:349.2, G4:392.0, A4:440.0, B4:493.9, C5:523.3, D5:587.3, E5:659.3, G5:784.0 };
+  var TUNE = [['E4',1],['E4',1],['E4',2],['E4',1],['E4',1],['E4',2],['E4',1],['G4',1],['C4',1.5],['D4',0.5],['E4',4],
+              ['F4',1],['F4',1],['F4',1.5],['F4',0.5],['F4',1],['E4',1],['E4',1],['E4',0.5],['E4',0.5],['E4',1],['D4',1],['D4',1],['E4',1],['D4',2],['G4',2]];
+  function playNote(freq, dur){
+    var o = audio.createOscillator(), gn = audio.createGain();
+    o.type = 'triangle'; o.frequency.value = freq;
+    gn.gain.setValueAtTime(0.12, audio.currentTime);
+    gn.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + dur);
+    o.connect(gn); gn.connect(audio.destination);
+    o.start(); o.stop(audio.currentTime + dur);
+  }
+  document.getElementById('btnMusic').onclick = function(){
+    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    if (playing){ clearTimeout(musicTimer); playing = false; this.textContent = '♪ 音乐'; return; }
+    playing = true; this.textContent = '♪ 播放中…';
+    var i = 0, self = this;
+    (function next(){
+      if (!playing) return;
+      var n = TUNE[i % TUNE.length];
+      playNote(NOTES[n[0]], n[1] * 0.32);
+      i++;
+      musicTimer = setTimeout(next, n[1] * 340);
+    })();
+  };
+
+  // ---- 倒计时 ----
+  function tick(){
+    var now = new Date();
+    var xmas = new Date(now.getFullYear(), 11, 25, 0, 0, 0);
+    if (now > xmas) xmas = new Date(now.getFullYear() + 1, 11, 25, 0, 0, 0);
+    var diff = xmas - now, d = Math.floor(diff / 86400000);
+    var h = Math.floor(diff % 86400000 / 3600000);
+    document.getElementById('countdown').textContent = '距圣诞还有 ' + d + ' 天 ' + h + ' 小时 · 2026年12月25日';
+  }
+  tick(); setInterval(tick, 60000);
+
+  // ---- 给手势模块用的接口（主脚本内部函数，供下面 module 脚本调用） ----
+  window.__treeGather = setGather;
+  window.__treeGathered = function(){ return gathered; };
+  window.__treeHint = function(msg){ document.querySelector('.hint').textContent = msg; };
+
+  resize();
+  setGather(true);
+  draw();
+})();
+</script>
+<script type="module">
+// ---- 手势识别：只有用户点了“开启手势”才申请摄像头，不点不弹窗 ----
+// 握拳 = 聚成树，张开手掌 = 散成星空；摄像头打不开时按钮照样能用。
+var btn = document.getElementById('btnGesture');
+var cam = document.getElementById('cam');
+var landmarker = null, stream = null, running = false, loading = false;
+var lastGesture = '', stableCount = 0, lastSwitch = 0;
+function hint(m){ if (window.__treeHint) window.__treeHint(m); }
+function dist(a, b){ var dx = a.x - b.x, dy = a.y - b.y; return Math.sqrt(dx * dx + dy * dy); }
+function classify(lm){
+  // 21 个手部关键点：0 腕；8/12/16/20 指尖；6/10/14/18 第二关节；4/3 拇指
+  var wrist = lm[0], fingers = [[8,6],[12,10],[16,14],[20,18]], ext = 0;
+  for (var i = 0; i < fingers.length; i++){
+    if (dist(lm[fingers[i][0]], wrist) > dist(lm[fingers[i][1]], wrist) * 1.12) ext++;
+  }
+  var thumbExt = dist(lm[4], wrist) > dist(lm[3], wrist) * 1.12;
+  if (ext === 0 && !thumbExt) return 'fist';
+  if (ext >= 3) return 'palm';
+  return '';
+}
+async function loop(){
+  if (!running) return;
+  try {
+    var res = landmarker.detectForVideo(cam, performance.now());
+    var g = (res && res.landmarks && res.landmarks.length) ? classify(res.landmarks[0]) : '';
+    if (g && g === lastGesture) stableCount++; else { lastGesture = g; stableCount = g ? 1 : 0; }
+    if (stableCount >= 4 && performance.now() - lastSwitch > 700){
+      if (g === 'fist' && !window.__treeGathered()){ window.__treeGather(true); lastSwitch = performance.now(); }
+      if (g === 'palm' && window.__treeGathered()){ window.__treeGather(false); lastSwitch = performance.now(); }
+    }
+  } catch(e){}
+  requestAnimationFrame(loop);
+}
+async function start(){
+  if (loading || running) return;
+  loading = true; btn.textContent = '加载中…';
+  try {
+    var vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+    var fileset = await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+    var opts = function(delegate){
+      return { baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate: delegate },
+        runningMode: 'VIDEO', numHands: 1, minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 };
+    };
+    try { landmarker = await vision.HandLandmarker.createFromOptions(fileset, opts('GPU')); }
+    catch(e){ landmarker = await vision.HandLandmarker.createFromOptions(fileset, opts('CPU')); }
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+    cam.srcObject = stream;
+    await cam.play();
+    cam.classList.add('on');
+    running = true;
+    btn.textContent = '✋ 手势开着'; btn.classList.add('on');
+    hint('手势开着：握拳聚成树，张手散成星空，点按钮也一样');
+    requestAnimationFrame(loop);
+  } catch(e){
+    hint('摄像头没打开，点按钮也能玩');
+    btn.textContent = '✋ 开启手势';
+  }
+  loading = false;
+}
+function stop(){
+  running = false;
+  if (stream){ stream.getTracks().forEach(function(t){ t.stop(); }); stream = null; }
+  cam.classList.remove('on'); cam.srcObject = null;
+  btn.textContent = '✋ 开启手势'; btn.classList.remove('on');
+  hint('点屏幕也能聚 / 散 · 拖动可以左右晃一晃 · 开启手势后，握拳聚树、张手散开');
+}
+btn.addEventListener('click', function(){ if (running) stop(); else start(); });
+</script>
+</body>
+</html>
